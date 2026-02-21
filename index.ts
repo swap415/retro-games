@@ -1,10 +1,10 @@
 import { MCPServer, text, widget } from "mcp-use/server";
 import { z } from "zod";
-import { startGame, step, saveGame, loadGame, type GameState } from "./src/jericho-bridge.js";
+import { startGame, step, saveGame, loadGame, listGames, type GameState } from "./src/jericho-bridge.js";
 
 const server = new MCPServer({
-  name: "game-motion",
-  title: "Game Motion",
+  name: "retro-games",
+  title: "Retro Games",
   version: "1.0.0",
   description: "Classic text adventures as pixel RPG worlds",
   baseUrl: process.env.MCP_URL || "http://localhost:3000",
@@ -140,6 +140,22 @@ server.tool(
     return widget({
       props: toWidgetProps(gameState),
       output: text(formatState(gameState)),
+    });
+  }
+);
+
+server.tool(
+  {
+    name: "list-games",
+    description: "Browse all available text adventure games",
+    schema: z.object({}),
+    widget: { name: "game-catalog", invoking: "Loading catalog...", invoked: "Catalog loaded" },
+  },
+  async () => {
+    const games = await listGames();
+    return widget({
+      props: { games },
+      output: text(games.join(", ")),
     });
   }
 );

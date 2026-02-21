@@ -41,3 +41,10 @@ export async function saveGame(): Promise<string> {
 export async function loadGame(state: string): Promise<GameState> {
   return call("/load", { state });
 }
+
+export async function listGames(): Promise<string[]> {
+  const res = await fetch(`${BRIDGE_URL}/games`);
+  if (!res.ok) throw new Error(`Bridge error: ${res.status}`);
+  const data: { games: string[] } = await res.json();
+  return data.games;
+}
