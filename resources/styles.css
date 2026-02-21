@@ -17,3 +17,8 @@ body {
   background: #1a1a2e;
   color: #e0e0e0;
 }
+
+@keyframes fadeOut {
+  0% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-8px); }
+}
