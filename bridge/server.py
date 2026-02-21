@@ -25,7 +25,7 @@ def start_game():
         "location": _get_location(),
         "inventory": _get_inventory(),
         "objects": _get_room_objects(),
-        "valid_actions": env.get_valid_actions(),
+        "valid_actions": _get_valid_actions(),
         "max_score": env.get_max_score(),
     })
 
@@ -46,7 +46,7 @@ def step():
         "location": _get_location(),
         "inventory": _get_inventory(),
         "objects": _get_room_objects(),
-        "valid_actions": env.get_valid_actions(),
+        "valid_actions": _get_valid_actions(),
     })
 
 
@@ -73,8 +73,15 @@ def load_state():
         "location": _get_location(),
         "inventory": _get_inventory(),
         "objects": _get_room_objects(),
-        "valid_actions": env.get_valid_actions(),
+        "valid_actions": _get_valid_actions(),
     })
+
+
+def _get_valid_actions():
+    try:
+        return env.get_valid_actions()
+    except Exception:
+        return []
 
 
 def _get_location():
