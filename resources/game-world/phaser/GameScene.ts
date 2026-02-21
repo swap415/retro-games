@@ -24,6 +24,7 @@ function tileSeed(x: number, y: number): number {
 
 export class GameScene extends Phaser.Scene {
   private waterTimer?: Phaser.Time.TimerEvent;
+  private ambientTimer?: Phaser.Time.TimerEvent;
 
   constructor() {
     super({ key: "GameScene" });
@@ -36,7 +37,9 @@ export class GameScene extends Phaser.Scene {
     validActions: string[];
   }) {
     this.children.removeAll(true);
+    this.tweens.killAll();
     if (this.waterTimer) this.waterTimer.destroy();
+    if (this.ambientTimer) this.ambientTimer.destroy();
 
     const layout = mapRoomToLayout(
       data.locationName,
@@ -48,9 +51,14 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.setBackgroundColor(0x0f380f);
     const base = TILE_COLORS[layout.tileType];
 
-    // --- Transition flash ---
-    const flash = this.add.rectangle(80, 80, 160, 160, 0x0f380f).setDepth(100);
-    this.tweens.add({ targets: flash, alpha: { from: 1, to: 0 }, duration: 200, onComplete: () => flash.destroy() });
+    // --- Fade-in transition ---
+    this.cameras.main.setAlpha(0);
+    this.tweens.add({
+      targets: this.cameras.main,
+      alpha: { from: 0, to: 1 },
+      duration: 350,
+      ease: "Sine.easeOut",
+    });
 
     // --- Tile grid with texture ---
     const gfx = this.add.graphics();
@@ -70,16 +78,19 @@ export class GameScene extends Phaser.Scene {
       });
     }
 
-    // --- Exit indicators ---
+    // --- Exit indicators (pulsing) ---
     this.drawExits(layout.exits);
 
-    // --- Objects ---
-    for (const obj of layout.objectPositions) {
-      this.drawObject(obj.name, obj.x, obj.y);
-    }
+    // --- Objects (staggered pop-in) ---
+    layout.objectPositions.forEach((obj, i) => {
+      this.drawObject(obj.name, obj.x, obj.y, i);
+    });
 
-    // --- Player ---
+    // --- Player (idle bob) ---
     this.drawPlayer(5, 5);
+
+    // --- Ambient particles ---
+    this.startAmbient(layout.tileType);
   }
 
   // ─── Tile rendering ──────────────────────────────────────────
@@ -142,26 +153,9 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  // ─── Exit arrows ─────────────────────────────────────────────
+  // ─── Exit arrows (pulsing) ───────────────────────────────────
 
   private drawExits(exits: Record<string, boolean>) {
-    const arrowGfx = this.add.graphics();
-
-    const drawArrow = (cx: number, cy: number, dir: string) => {
-      // path-colored background
-      arrowGfx.fillStyle(0xc8b060, 0.7);
-      arrowGfx.fillRect(cx - TILE / 2, cy - TILE / 2, TILE, TILE);
-      // arrow triangle
-      arrowGfx.fillStyle(0x0f380f);
-      const s = 4;
-      switch (dir) {
-        case "north": arrowGfx.fillTriangle(cx, cy - s, cx - s, cy + s, cx + s, cy + s); break;
-        case "south": arrowGfx.fillTriangle(cx, cy + s, cx - s, cy - s, cx + s, cy - s); break;
-        case "east":  arrowGfx.fillTriangle(cx + s, cy, cx - s, cy - s, cx - s, cy + s); break;
-        case "west":  arrowGfx.fillTriangle(cx - s, cy, cx + s, cy - s, cx + s, cy + s); break;
-      }
-    };
-
     const positions: Record<string, [number, number][]> = {
       north: [[4, 0], [5, 0]],
       south: [[4, 9], [5, 9]],
@@ -172,63 +166,102 @@ export class GameScene extends Phaser.Scene {
     for (const [dir, open] of Object.entries(exits)) {
       if (!open || !positions[dir]) continue;
       for (const [gx, gy] of positions[dir]) {
-        drawArrow(gx * TILE + TILE / 2, gy * TILE + TILE / 2, dir);
+        const cx = gx * TILE + TILE / 2;
+        const cy = gy * TILE + TILE / 2;
+        const arrowGfx = this.add.graphics();
+
+        arrowGfx.fillStyle(0xc8b060, 0.7);
+        arrowGfx.fillRect(cx - TILE / 2, cy - TILE / 2, TILE, TILE);
+        arrowGfx.fillStyle(0x0f380f);
+        const s = 4;
+        switch (dir) {
+          case "north": arrowGfx.fillTriangle(cx, cy - s, cx - s, cy + s, cx + s, cy + s); break;
+          case "south": arrowGfx.fillTriangle(cx, cy + s, cx - s, cy - s, cx + s, cy - s); break;
+          case "east":  arrowGfx.fillTriangle(cx + s, cy, cx - s, cy - s, cx - s, cy + s); break;
+          case "west":  arrowGfx.fillTriangle(cx - s, cy, cx + s, cy - s, cx + s, cy + s); break;
+        }
+
+        // Gentle pulse
+        this.tweens.add({
+          targets: arrowGfx,
+          alpha: { from: 0.6, to: 1 },
+          duration: 800,
+          yoyo: true,
+          repeat: -1,
+          ease: "Sine.easeInOut",
+        });
       }
     }
   }
 
-  // ─── Object sprites ──────────────────────────────────────────
+  // ─── Object sprites (staggered pop-in + idle hover) ─────────
 
-  private drawObject(name: string, gx: number, gy: number) {
+  private drawObject(name: string, gx: number, gy: number, index: number) {
     const cx = gx * TILE + TILE / 2;
     const cy = gy * TILE + TILE / 2;
     const g = this.add.graphics();
     const lower = name.toLowerCase();
 
     if (lower.includes("mail") || lower.includes("box")) {
-      // mailbox: box + flag
       g.fillStyle(0x705030); g.fillRect(cx - 3, cy - 2, 6, 7);
       g.fillStyle(0xd44040); g.fillRect(cx + 3, cy - 4, 2, 5);
       g.fillStyle(0xd44040); g.fillRect(cx + 3, cy - 4, 4, 2);
     } else if (lower.includes("door") || lower.includes("gate")) {
-      // door: tall rectangle with knob
       g.fillStyle(0x8b6914); g.fillRect(cx - 4, cy - 6, 8, 12);
       g.fillStyle(0xd4af37); g.fillCircle(cx + 2, cy, 1.5);
     } else if (lower.includes("sword") || lower.includes("knife") || lower.includes("blade")) {
-      // sword: diagonal with crossguard
       g.lineStyle(2, 0xc0c0c0);
       g.lineBetween(cx - 5, cy + 5, cx + 5, cy - 5);
       g.lineStyle(2, 0x8b6914);
       g.lineBetween(cx - 2, cy - 2, cx + 2, cy + 2);
     } else if (lower.includes("lamp") || lower.includes("lantern") || lower.includes("light")) {
-      // lantern: circle glow on stick
       g.fillStyle(0x705030); g.fillRect(cx - 1, cy, 2, 6);
       g.fillStyle(0xe8c840); g.fillCircle(cx, cy - 1, 4);
       g.fillStyle(0xfff0a0); g.fillCircle(cx, cy - 1, 2);
     } else if (lower.includes("key")) {
-      // key shape
       g.fillStyle(0xd4af37); g.fillCircle(cx - 2, cy - 2, 3);
       g.fillStyle(0x0f380f); g.fillCircle(cx - 2, cy - 2, 1.5);
       g.fillStyle(0xd4af37); g.fillRect(cx, cy - 1, 6, 2);
       g.fillStyle(0xd4af37); g.fillRect(cx + 4, cy + 1, 2, 2);
     } else if (lower.includes("bottle") || lower.includes("potion") || lower.includes("water")) {
-      // bottle
       g.fillStyle(0x4080d0); g.fillRect(cx - 2, cy - 2, 4, 6);
       g.fillStyle(0x705030); g.fillRect(cx - 1, cy - 4, 2, 3);
     } else {
-      // default: chest shape
       g.fillStyle(0x8b6914); g.fillRect(cx - 5, cy - 3, 10, 7);
       g.fillStyle(0xd4af37); g.fillRect(cx - 1, cy - 1, 2, 2);
       g.lineStyle(1, 0x5a3a0a); g.lineBetween(cx - 5, cy, cx + 5, cy);
     }
 
-    // label below
-    this.add.text(cx, gy * TILE + TILE + 2, name, {
+    const label = this.add.text(cx, gy * TILE + TILE + 2, name, {
       fontSize: "6px", color: "#88c070", fontFamily: "monospace",
     }).setOrigin(0.5, 0);
+
+    // Staggered pop-in: scale from 0
+    g.setScale(0);
+    label.setScale(0);
+    const delay = 200 + index * 120;
+    this.tweens.add({
+      targets: [g, label],
+      scaleX: { from: 0, to: 1 },
+      scaleY: { from: 0, to: 1 },
+      duration: 250,
+      delay,
+      ease: "Back.easeOut",
+    });
+
+    // Idle hover: gentle float
+    this.tweens.add({
+      targets: g,
+      y: { from: g.y, to: g.y - 1 },
+      duration: 1200 + index * 200,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+      delay: delay + 250,
+    });
   }
 
-  // ─── Player sprite ───────────────────────────────────────────
+  // ─── Player sprite (drop-in + idle bob) ──────────────────────
 
   private drawPlayer(gx: number, gy: number) {
     const cx = gx * TILE + TILE / 2;
@@ -246,8 +279,73 @@ export class GameScene extends Phaser.Scene {
     g.fillStyle(0x0f380f); g.fillRect(cx - 2, cy - 5, 1, 1);
     g.fillStyle(0x0f380f); g.fillRect(cx + 1, cy - 5, 1, 1);
 
-    this.add.text(cx, gy * TILE + TILE + 2, "you", {
+    const label = this.add.text(cx, gy * TILE + TILE + 2, "you", {
       fontSize: "6px", color: "#88c070", fontFamily: "monospace",
     }).setOrigin(0.5, 0);
+
+    // Drop-in from above
+    g.setPosition(g.x, g.y - 12);
+    g.setAlpha(0);
+    label.setAlpha(0);
+    this.tweens.add({
+      targets: g,
+      y: { from: g.y, to: g.y + 12 },
+      alpha: { from: 0, to: 1 },
+      duration: 300,
+      delay: 100,
+      ease: "Bounce.easeOut",
+    });
+    this.tweens.add({
+      targets: label,
+      alpha: { from: 0, to: 1 },
+      duration: 200,
+      delay: 350,
+    });
+
+    // Idle breathing bob
+    this.tweens.add({
+      targets: g,
+      y: "+=0.8",
+      duration: 1000,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+      delay: 500,
+    });
+  }
+
+  // ─── Ambient particles ──────────────────────────────────────
+
+  private startAmbient(tileType: TileType) {
+    const configs: Partial<Record<TileType, { color: number; count: number; speed: number; dx: number }>> = {
+      forest: { color: 0x88c070, count: 3, speed: 2500, dx: 12 },   // falling leaves
+      cave:   { color: 0x6a6a7a, count: 2, speed: 4000, dx: 4 },    // dust motes
+      dark:   { color: 0x3a3a4a, count: 2, speed: 5000, dx: 3 },    // darkness specks
+      water:  { color: 0x90c8f0, count: 2, speed: 1500, dx: 2 },    // spray
+    };
+
+    const cfg = configs[tileType];
+    if (!cfg) return;
+
+    this.ambientTimer = this.time.addEvent({
+      delay: 800,
+      loop: true,
+      callback: () => {
+        for (let i = 0; i < cfg.count; i++) {
+          const x = Phaser.Math.Between(4, 156);
+          const startY = Phaser.Math.Between(0, 20);
+          const p = this.add.rectangle(x, startY, 2, 2, cfg.color, 0.6);
+          this.tweens.add({
+            targets: p,
+            y: startY + Phaser.Math.Between(60, 140),
+            x: x + Phaser.Math.Between(-cfg.dx, cfg.dx),
+            alpha: 0,
+            duration: cfg.speed + Phaser.Math.Between(-500, 500),
+            ease: "Sine.easeIn",
+            onComplete: () => p.destroy(),
+          });
+        }
+      },
+    });
   }
 }
