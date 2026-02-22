@@ -1,10 +1,8 @@
 import { McpUseProvider, useWidget, type WidgetMetadata } from "mcp-use/react";
 import React, { useEffect, useRef, useState } from "react";
-import Phaser from "phaser";
 import "../styles.css";
 import type { GameWorldProps } from "./types";
 import { propSchema } from "./types";
-import { createGameConfig } from "./phaser/config";
 
 export const widgetMetadata: WidgetMetadata = {
   description: "GameBoy-style text display for interactive fiction game state",
@@ -32,7 +30,7 @@ const ScorePopup: React.FC<{ reward: number }> = ({ reward }) => {
 
 const GameWorld: React.FC = () => {
   const { props, isPending, requestDisplayMode } = useWidget<GameWorldProps>();
-  const gameRef = useRef<Phaser.Game | null>(null);
+  const gameRef = useRef<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [popupKey, setPopupKey] = useState(0);
 
@@ -66,31 +64,36 @@ const GameWorld: React.FC = () => {
     prevReward.current = reward;
   }, [reward]);
 
-  // Phaser scene data updates
+  // Phaser scene data updates (lazy-loaded to keep metadata extractable)
   useEffect(() => {
     if (!containerRef.current || isPending) return;
+    let cancelled = false;
+
+    const sceneData = {
+      locationName: location?.name ?? "",
+      observation,
+      objects: roomObjects,
+      validActions,
+    };
 
     if (gameRef.current) {
       const scene = gameRef.current.scene.getScene("GameScene");
       if (scene) {
-        scene.scene.restart({
-          locationName: location?.name ?? "",
-          observation,
-          objects: roomObjects,
-          validActions,
-        });
+        scene.scene.restart(sceneData);
       }
     } else {
-      const config = createGameConfig(containerRef.current);
-      const game = new Phaser.Game(config);
-      game.scene.start("GameScene", {
-        locationName: location?.name ?? "",
-        observation,
-        objects: roomObjects,
-        validActions,
+      Promise.all([
+        import("phaser"),
+        import("./phaser/config"),
+      ]).then(([Phaser, { createGameConfig }]) => {
+        if (cancelled || !containerRef.current) return;
+        const game = new Phaser.default.Game(createGameConfig(containerRef.current));
+        game.scene.start("GameScene", sceneData);
+        gameRef.current = game;
       });
-      gameRef.current = game;
     }
+
+    return () => { cancelled = true; };
   }, [observation, location?.name, JSON.stringify(roomObjects), JSON.stringify(validActions)]);
 
   // Cleanup on unmount
